@@ -242,7 +242,7 @@ def write_plan(plan: ExportPlan, on_progress: Callable[[int, int], None] = lambd
                             with open(item.source_path, "rb") as f:
                                 data = f.read()
                         filename = _write_new(plan.dest_dir, filename, taken,
-                                              data=jpeg_orientation.with_orientation(data, item.rotate))
+                                              data=jpeg_orientation.with_orientation(data, item.rotate, item.mirror))
                     elif item.raster_bytes is not None:
                         filename = _write_new(plan.dest_dir, filename, taken, data=item.raster_bytes)
                     else:

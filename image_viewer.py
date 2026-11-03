@@ -45,7 +45,8 @@ def load_full_image(item: pdf_core.PageItem) -> Image.Image:
             page = doc[item.origin_page_no - 1]
             z = min(4.0, _PDF_PAGE_LONG_SIDE_PX / max(page.rect.width, page.rect.height, 1))
             pix = page.get_pixmap(matrix=fitz.Matrix(z, z), alpha=False)
-            return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+            return pdf_core.rotate_image(Image.frombytes("RGB", (pix.width, pix.height), pix.samples),
+                                         item.page_rotate)        # 사용자가 돌린 쪽(v0.21.1)
         finally:
             doc.close()
     data = item.raster_bytes
@@ -53,8 +54,8 @@ def load_full_image(item: pdf_core.PageItem) -> Image.Image:
     try:
         with Image.open(io.BytesIO(data) if data is not None else path) as im:
             im.load()
-            if item.rotate or item.shape:                  # PDF에서 꺼낸 이미지: 돌려 놓인 방향, 보이던 비율(v0.21.0)
-                out = pdf_core.reshape_image(pdf_core.rotate_image(im, item.rotate), item.shape)
+            if item.rotate or item.shape or item.mirror:   # 돌려 놓인 방향, 보이던 비율(v0.21.0), 좌우 반전(v0.21.1)
+                out = pdf_core.reshape_image(pdf_core.orient_image(im, item.rotate, item.mirror), item.shape)
                 return out.copy() if out is im else out
             return im.copy()
     except Exception:

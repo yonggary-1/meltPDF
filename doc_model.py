@@ -171,6 +171,12 @@ class DocModel:
         self._emit("structure")
         self._emit("selection")
 
+    def refresh_items(self, ids) -> None:
+        """항목의 그림이 바뀜(회전 등) -> 화면 그림을 버리고 다시 그리게 한다([선택 이미지 회전] - rotate_selected.py)."""
+        for iid in ids:
+            self.photo_cache.pop(iid, None)
+        self._emit("structure")
+
     def remove_selected(self):
         if not self.selected:
             return

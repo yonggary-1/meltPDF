@@ -28,10 +28,12 @@ from file_drop_mark import FileDropMark
 from load_stop import LoadStopButton
 from meta_dialog import MetaDialog
 from page_actions import PageActions
+from page_fix_batch import PageFixBatch
 from page_reason_badge import PageReasonBadge
 from pdf_page_nav import PdfPageNav
 from ram_meter import RamMeter
 from rename_pages import RenamePages
+from rotate_selected import RotateSelected
 from selected_export import SelectedExporter
 from selection import Selection
 from settings import Settings
@@ -80,7 +82,9 @@ class App:
         self.books = BookLoader(root, self.model, self.status, self.jobs, self.settings)
         self.loader.extra_drop_handlers.append(self.books.handle_drop)
         self.renamer = RenamePages(root, self.model)
-        self.settings_dialog = SettingsDialog(root, self.settings)
+        self.drag.ghost_var.set(bool(self.settings.get("drag_ghost")))   # (드래그 유령 썸네일 - 설정 창에서 바꿈, v0.21.1)
+        self.settings_dialog = SettingsDialog(root, self.settings, self.drag.ghost_var)
+        self.rotator = RotateSelected(root, self.model, self.status)
         self.meta_dialog = MetaDialog(root, self.model)
         self.actions = PageActions(self.view.canvas, self.model)
         self.exporter = Exporter(root, self.model, self.status, self.settings)
@@ -117,13 +121,11 @@ class App:
                             command=self.view.on_view_mode_change).pack(side=tk.LEFT, padx=(6, 0))
         tb.add(view_group)
 
-        tb.add(ttk.Separator(tb, orient=tk.VERTICAL), gap_before=8)
-        tb.add(ttk.Checkbutton(tb, text="드래그할 때 썸네일 따라다니기",
-                               variable=self.drag.ghost_var))
 
         tb.add(ttk.Separator(tb, orient=tk.VERTICAL), gap_before=8)
         tb.add(ttk.Button(tb, text="서지 정보(Metadata)", command=self.meta_dialog.open))
         tb.add(self.exporter.make_trim_check(tb))       # PDF로 내보낼 때 쪽 그대로인 PDF 쪽의 흰 여백 없애기(v0.21.0)
+        tb.add(self.rotator.make_button(tb))            # 선택 이미지 회전(시계/반시계 90도, 좌우/상하 반전 - v0.21.1)
         self._fill_pdf_box()
 
     def _limit_min_width(self):
@@ -164,6 +166,9 @@ class App:
         # [페이지 추출 N장] - PDF에서 쪽 그대로 넣은(파란 테두리) 항목을 차례로 찾아가는 버튼(v0.21.0)
         self.pdf_page_nav = PdfPageNav(bar, self.view, self.model, self.status, self.keynav)
         self.pdf_page_nav.button.pack(side=tk.LEFT, padx=(6, 0), fill=tk.Y)
+        # [일괄 처리] - 파란 테두리 쪽을 원인별로 한꺼번에(v0.21.1)
+        self.page_batch = PageFixBatch(self.root, self, self.model, self.status)
+        self.page_batch.make_button(bar).pack(side=tk.LEFT, padx=(6, 0))
         # 메모리 미터는 윗줄(상태 문구 줄)의 오른쪽 끝에 둔다 - 아랫줄에 내보내기 버튼이 셋이라 좁은 창에서 잘리지 않게.
         self.ram_meter = RamMeter(self.status.top_row)
         self.ram_meter.frame.pack(side=tk.RIGHT, padx=(10, 0), before=self.status.label)

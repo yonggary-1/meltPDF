@@ -1,5 +1,5 @@
 """
-JPEG 바이트에 EXIF 회전 정보(Orientation)만 써 넣기 - 그림 데이터는 한 바이트도 바꾸지 않는다(v0.21.0).
+JPEG 바이트에 EXIF 회전 정보(Orientation)만 써 넣기 - 그림 데이터는 한 바이트도 바꾸지 않는다(v0.21.0, 좌우 반전 포함 v0.21.1).
 
 PDF에서 돌려 놓여 있던 JPEG를 이미지로 내보낼 때 쓴다(image_export). 픽셀을 돌리면 다시 압축해야 해 화질이 떨어지고,
 JPEG 블록 단위로만 돌리는 무손실 회전도 그림 크기가 블록(8/16px)의 배수가 아니면 가장자리가 잘리거나 엉킨다.
@@ -18,10 +18,12 @@ from PIL import Image
 
 ORIENTATION_TAG = 0x0112
 ROTATE_TO_ORIENTATION = {0: 1, 90: 6, 180: 3, 270: 8}
+# 좌우 반전 뒤 시계 방향 회전(PageItem.mirror + rotate) -> EXIF 값(Pillow exif_transpose로 8가지 모두 확인 - v0.21.1)
+MIRROR_TO_ORIENTATION = {0: 2, 90: 7, 180: 4, 270: 5}
 
 
-def with_orientation(data: bytes, rotate: int) -> bytes:
-    value = ROTATE_TO_ORIENTATION.get(rotate % 360)
+def with_orientation(data: bytes, rotate: int, mirror: bool = False) -> bytes:
+    value = (MIRROR_TO_ORIENTATION if mirror else ROTATE_TO_ORIENTATION).get(rotate % 360)
     if value is None or not data.startswith(b"\xff\xd8"):
         return data
     try:

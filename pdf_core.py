@@ -68,6 +68,11 @@ class PageItem:
     # PDF에서 보이던 비율로 꺼낸 이미지(v0.21.0, [?] 창에서 고름): 화면 방향의 (폭, 높이) 비율. PDF로 내보낼 때 쪽을 이 비율로
     # 만들고 이미지를 그 칸에 맞춰 늘린다(바이트는 그대로). 이미지로 내보내면 원본 비율 그대로다. None이면 원본 비율.
     shape: Optional[tuple] = None
+    # 좌우 반전(v0.21.1 - 뒤집혀 놓인 PDF 이미지, [선택 이미지 회전]의 반전). rotate와 함께 "원본을 좌우로 뒤집은 뒤 rotate만큼 돌려"
+    # 보여 준다(바이트는 그대로 - PDF로는 이미지 배치 행렬, 이미지로는 EXIF 회전 정보 2/4/5/7). rotate가 None이면 쓰지 않는다.
+    mirror: bool = False
+    # kind='pdf_page'를 사용자가 돌린 각도(시계 방향, [선택 이미지 회전] - v0.21.1). 내보낼 때 원본 쪽 회전(/Rotate)에 더한다.
+    page_rotate: int = 0
 
 
 def _make_thumb_bytes(im: Image.Image, in_place: bool = False) -> bytes:
@@ -133,14 +138,14 @@ def load_image_item_from_bytes(data: bytes, label: str) -> PageItem:
 
 
 def load_fixed_image_item(label: str, rotate: int, data: Optional[bytes] = None,
-                          path: Optional[str] = None, shape: Optional[tuple] = None) -> PageItem:
-    """PDF 쪽에서 꺼낸 이미지 항목(rotate, shape - PageItem 참고). 원본 바이트(data) 또는 그 사본 파일(path)을 그대로 쓴다."""
+                          path: Optional[str] = None, shape: Optional[tuple] = None, mirror: bool = False) -> PageItem:
+    """PDF 쪽에서 꺼낸 이미지 항목(rotate, shape, mirror - PageItem 참고). 원본 바이트(data) 또는 그 사본 파일(path)을 그대로 쓴다."""
     rotate = rotate % 360
     with decode_guard.shared(), Image.open(io.BytesIO(data) if data is not None else path) as im:
         width, height = im.size
         thumb_bytes = _make_thumb_bytes(im, in_place=True)
-    if rotate:
-        thumb_bytes = _rotate_png(thumb_bytes, rotate)
+    if rotate or mirror:
+        thumb_bytes = orient_png(thumb_bytes, rotate, mirror)
         if rotate in (90, 270):
             width, height = height, width
     if shape:
@@ -148,7 +153,7 @@ def load_fixed_image_item(label: str, rotate: int, data: Optional[bytes] = None,
         thumb_bytes = _reshape_png(thumb_bytes, shape)
     item = PageItem(id=str(uuid.uuid4()), label=label, kind="image", width=width, height=height,
                     thumb_bytes=thumb_bytes, source_path=path if data is None else None,
-                    raster_bytes=data, rotate=rotate, shape=tuple(shape) if shape else None)
+                    raster_bytes=data, rotate=rotate, shape=tuple(shape) if shape else None, mirror=bool(mirror))
     if data is None and path:
         try:
             item._disk_bytes = os.path.getsize(path)
@@ -167,6 +172,22 @@ def rotate_image(im: Image.Image, rotate: Optional[int]) -> Image.Image:
     return im.transpose(t) if t is not None else im
 
 
+def orient_image(im: Image.Image, rotate: Optional[int], mirror: bool = False) -> Image.Image:
+    """좌우 반전(mirror) 뒤 시계 방향 rotate도 - PageItem.rotate/mirror를 화면에 보여 줄 때(픽셀 그대로 옮김)."""
+    if mirror:
+        im = im.transpose(_T.FLIP_LEFT_RIGHT)
+    return rotate_image(im, rotate)
+
+
+def orient_png(png: bytes, rotate: Optional[int], mirror: bool = False) -> bytes:
+    with Image.open(io.BytesIO(png)) as im:
+        im.load()
+        out = orient_image(im, rotate, mirror)
+        buf = io.BytesIO()
+        out.save(buf, format="PNG", compress_level=1)
+    return buf.getvalue()
+
+
 def reshape_image(im: Image.Image, shape: Optional[tuple]) -> Image.Image:
     """화면에 보여 줄 때만: 폭은 그대로 두고 높이를 shape(폭, 높이) 비율에 맞춰 늘이거나 줄인 그림."""
     if not shape:
@@ -179,14 +200,6 @@ def _reshape_png(png: bytes, shape: tuple) -> bytes:
     with Image.open(io.BytesIO(png)) as im:
         im.load()
         out = reshape_image(im, shape)
-        buf = io.BytesIO()
-        out.save(buf, format="PNG", compress_level=1)
-    return buf.getvalue()
-
-
-def _rotate_png(png: bytes, rotate: int) -> bytes:
-    with Image.open(io.BytesIO(png)) as im:
-        out = rotate_image(im, rotate)
         buf = io.BytesIO()
         out.save(buf, format="PNG", compress_level=1)
     return buf.getvalue()
@@ -347,21 +360,25 @@ def _fit_blank_pages(output, blank_fit: List[int]) -> None:
             dp.obj.Rotate = int(rot)
 
 
-def _reshape_page(pdf, page, shape: tuple, rotate: int) -> None:
-    """img2pdf가 만든 이미지 한 장짜리 쪽을, 화면 방향 비율 shape(폭, 높이)의 쪽으로 바꾼다. 폭은 그대로, 높이만 바꾸고
-    이미지는 그 칸을 꽉 채우게 늘인다(이미지 데이터는 그대로). 쪽 회전(rotate)이 90/270이면 비율을 돌려서 계산한다."""
+def _rewrite_image_page(pdf, page, shape: Optional[tuple], rotate: int, mirror: bool) -> None:
+    """img2pdf가 만든 이미지 한 장짜리 쪽의 배치를 바꾼다(이미지 데이터는 그대로).
+    - shape: 화면 방향 비율 (폭, 높이)의 쪽으로 - 폭은 그대로, 높이만 바꾸고 이미지는 그 칸을 꽉 채우게 늘인다(쪽 회전 90/270이면 비율을 돌려 계산).
+    - mirror: 이미지를 좌우로 뒤집어 놓는다(그 뒤 쪽 회전 /Rotate가 rotate만큼 돌린다)."""
     box = [float(v) for v in page.obj.MediaBox]
     w = box[2] - box[0]
-    sw, sh = shape
-    if rotate % 180:
-        sw, sh = sh, sw
-    h = w * sh / sw
+    h = box[3] - box[1]
+    if shape:
+        sw, sh = shape
+        if rotate % 180:
+            sw, sh = sh, sw
+        h = w * sh / sw
     name = next(iter(page.obj.Resources.XObject.keys()))
     page.obj.MediaBox = pikepdf.Array([0, 0, w, h])
     for key in ("/CropBox", "/TrimBox", "/BleedBox", "/ArtBox"):
         if key in page.obj:
             del page.obj[key]
-    page.obj.Contents = pdf.make_stream(f"q {w:.4f} 0 0 {h:.4f} 0 0 cm {name} Do Q".encode("ascii"))
+    cm = f"{-w:.4f} 0 0 {h:.4f} {w:.4f} 0" if mirror else f"{w:.4f} 0 0 {h:.4f} 0 0"
+    page.obj.Contents = pdf.make_stream(f"q {cm} cm {name} Do Q".encode("ascii"))
 
 
 def export_pdf(
@@ -414,10 +431,10 @@ def export_pdf(
         open_handles.append(tmp_pdf)
         start = len(output.pages)
         output.pages.extend(tmp_pdf.pages)
-        for k, (_src, rot, shape) in enumerate(pending):
+        for k, (_src, rot, shape, mirror) in enumerate(pending):
             page = output.pages[start + k]
-            if shape:                                  # PDF에서 보이던 비율로(v0.21.0): 쪽과 이미지 칸을 그 비율로
-                _reshape_page(output, page, shape, rot)
+            if shape or mirror:                        # 보이던 비율(v0.21.0), 좌우 반전(v0.21.1): 이미지 배치만 바꿈
+                _rewrite_image_page(output, page, shape, rot, mirror)
             if rot:                                    # PDF에서 돌려 놓여 있던 이미지: 바이트는 그대로, 쪽 회전으로(v0.21.0)
                 page.obj.Rotate = int(rot)
         pending.clear()
@@ -426,7 +443,7 @@ def export_pdf(
     fitz_cache: dict = {}                   # 여백 찾기용으로 연 원본 PDF(PyMuPDF)
     trimmed = 0
     try:
-        pending: List[tuple] = []                # (이미지 원본, 쪽 회전, 보일 비율)
+        pending: List[tuple] = []                # (이미지 원본, 쪽 회전, 보일 비율, 좌우 반전)
         pending_bytes = 0
         for item in ordered:
             if item.kind == "pdf_page":
@@ -438,6 +455,8 @@ def export_pdf(
                     src_cache[item.origin_pdf] = src_pdf
                     open_handles.append(src_pdf)
                 output.pages.append(src_pdf.pages[item.origin_page_no - 1])
+                if item.page_rotate % 360:                  # 사용자가 돌린 쪽: 원본 쪽 회전에 더한다(내용은 그대로)
+                    output.pages[-1].rotate(item.page_rotate % 360, relative=True)
                 if trim_margins:
                     fdoc = fitz_cache.get(item.origin_pdf)
                     if fdoc is None:
@@ -462,7 +481,7 @@ def export_pdf(
                 if pending and (pending_bytes + size > CHUNK_MAX_BYTES or len(pending) >= CHUNK_MAX_PAGES):
                     flush(pending)
                     pending_bytes = 0
-                pending.append((source, item.rotate or 0, item.shape))
+                pending.append((source, item.rotate or 0, item.shape, bool(item.mirror and item.rotate is not None)))
                 pending_bytes += size
         flush(pending)
         _fit_blank_pages(output, blank_fit)

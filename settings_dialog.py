@@ -1,5 +1,6 @@
 """
-설정 창 - 압축/책 파일에서 꺼낸 이미지를 어디에 둘지(메모리/디스크)와 메모리 한도를 고른다.
+설정 창 - 압축/책 파일에서 꺼낸 이미지를 어디에 둘지(메모리/디스크)와 메모리 한도, 이미지 내보내기 기본 폴더,
+화면 설정(드래그할 때 썸네일 따라다니기 - v0.21.1에 툴바에서 옮겨 옴)을 고른다.
 값을 저장하는 일은 settings.py가, 저장된 값을 실제로 쓰는 일은 storage_policy.py가 한다.
 """
 from __future__ import annotations
@@ -16,9 +17,10 @@ GB = 1024 ** 3
 
 
 class SettingsDialog:
-    def __init__(self, root: tk.Misc, settings: Settings):
+    def __init__(self, root: tk.Misc, settings: Settings, ghost_var=None):
         self.root = root
         self.settings = settings
+        self.ghost_var = ghost_var        # 드래그할 때 썸네일 따라다니기(drag_reorder) - v0.21.1에 툴바에서 옮겨 옴
 
     def open(self):
         win = tk.Toplevel(self.root)
@@ -68,6 +70,11 @@ class SettingsDialog:
         ttk.Label(frm, text="비워 두면 지정하지 않은 것입니다. 이 폴더 안에 파일 이름으로 하위 폴더를 만들어 풉니다.",
                   foreground="#555555").grid(row=7, column=0, sticky="w", pady=(2, 0))
 
+        ttk.Label(frm, text="화면:", font=("", 10, "bold")).grid(row=8, column=0, sticky="w", pady=(16, 0))
+        ghost = tk.BooleanVar(master=win, value=bool(self.ghost_var.get()) if self.ghost_var is not None
+                              else bool(self.settings.get("drag_ghost")))
+        ttk.Checkbutton(frm, text="드래그할 때 썸네일 따라다니기", variable=ghost).grid(row=9, column=0, sticky="w", pady=(4, 0))
+
         def apply():
             try:
                 limit = float(limit_var.get().strip() or "0")
@@ -79,10 +86,13 @@ class SettingsDialog:
             self.settings.set("storage_mode", mode_var.get())
             self.settings.set("ram_limit_gb", limit)
             self.settings.set("image_export_dir", dir_var.get().strip())
+            self.settings.set("drag_ghost", bool(ghost.get()))
+            if self.ghost_var is not None:
+                self.ghost_var.set(bool(ghost.get()))
             win.destroy()
 
         btns = ttk.Frame(frm)
-        btns.grid(row=8, column=0, sticky="we", pady=(16, 0))
+        btns.grid(row=10, column=0, sticky="we", pady=(16, 0))
         # 오류 창이 뜨지 않은 문제도 알릴 수 있게 지금 보고서를 만든다(실행 파일 위치에 저장)
         ttk.Button(btns, text="버그 리포트 만들기", command=bug_report.make_report_now).pack(side=tk.LEFT)
         ttk.Button(btns, text="취소", command=win.destroy).pack(side=tk.RIGHT, padx=(6, 0))

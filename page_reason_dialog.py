@@ -72,7 +72,7 @@ def open_dialog(root: tk.Misc, app, item) -> tk.Toplevel:
 
     ttk.Separator(body).pack(fill=tk.X, pady=10)
     ttk.Label(body, text="해결 방법", font=("", 10, "bold")).pack(anchor="w")
-    sols = page_reasons.solutions(reason)
+    sols = page_reasons.solutions(reason, item)
     if not page_reasons.SOLUTIONS.get(reason):
         ttk.Label(body, text="이 원인은 아직 쪽 그대로 두는 것 말고 다른 방법이 없습니다. 원인별로 하나씩 추가할 예정입니다.",
                   foreground="#555555", wraplength=WRAP, justify="left").pack(anchor="w", pady=(4, 0))
