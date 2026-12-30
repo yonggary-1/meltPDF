@@ -15,6 +15,7 @@ from tkinter import ttk
 from PIL import Image, ImageTk
 
 import activity_log
+import page_fix_auto
 import page_reasons
 
 WRAP = 430
@@ -35,9 +36,12 @@ def _preview_photo(win, sol, item):
 def open_dialog(root: tk.Misc, app, item) -> tk.Toplevel:
     reason = getattr(item, "pdf_reason", "")
     detail = getattr(item, "pdf_reason_detail", "")
+    auto = page_fix_auto.info(item) if item.kind == "image" else None      # 자동으로 원본 비율로 꺼낸 이미지([↔], v0.22.0)
+    if auto is not None:
+        reason, detail = page_fix_auto.REASON, auto.detail
     activity_log.log(f"[?] 쪽 그대로 넣은 이유 보기: {item.label} - {reason} {detail}".rstrip())
     win = tk.Toplevel(root)
-    win.title("쪽 그대로 넣은 이유")
+    win.title("쪽 그대로 넣은 이유" if auto is None else "자동으로 꺼낸 쪽")
     win.transient(root)
     win.resizable(False, False)
     body = ttk.Frame(win, padding=14)
@@ -57,11 +61,13 @@ def open_dialog(root: tk.Misc, app, item) -> tk.Toplevel:
     head = ttk.Frame(top)
     head.pack(side=tk.LEFT, fill=tk.X, expand=True, anchor="n")
     ttk.Label(head, text=item.label, font=("", 10, "bold"), wraplength=WRAP - 120).pack(anchor="w")
-    if item.origin_pdf:
-        ttk.Label(head, text=f"원본: {Path(item.origin_pdf).name} {item.origin_page_no}쪽",
+    source = (item.origin_pdf, item.origin_page_no) if auto is None else (auto.pdf_path, auto.page_no)
+    if source[0]:
+        ttk.Label(head, text=f"원본: {Path(source[0]).name} {source[1]}쪽",
                   foreground="#555555", wraplength=WRAP - 120).pack(anchor="w", pady=(2, 0))
     ttk.Label(head, text="이미지로 꺼내지 않고 쪽 그대로 넣었습니다(파란 테두리).\n"
-                         "PDF로 내보내면 원본 쪽이 그대로 들어갑니다.",
+                         "PDF로 내보내면 원본 쪽이 그대로 들어갑니다." if auto is None else
+                         "이미지로 꺼냈습니다. 지금은 " + ("원본 비율" if item.shape is None else "PDF에서 보이던 비율") + "입니다.",
               foreground="#555555", wraplength=WRAP - 120, justify="left").pack(anchor="w", pady=(6, 0))
 
     ttk.Separator(body).pack(fill=tk.X, pady=10)

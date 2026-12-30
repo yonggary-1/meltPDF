@@ -46,6 +46,9 @@ REASONS: Dict[str, Tuple[str, str]] = {
     "stretched": ("비율을 바꿔 놓은 이미지",
                   "이미지의 가로세로 비율과 쪽에 놓인 칸의 비율이 다릅니다(PDF를 만들 때 늘리거나 줄여 놓음). 보통은 원본 비율이 "
                   "원래 모습이지만, 가로·세로 해상도가 다른 스캔(팩스 등)은 PDF에서 보이던 비율이 맞습니다. 모습을 보고 골라 주세요."),
+    "auto_stretched": ("비율이 바뀐 쪽 - 원본 비율로 자동 처리",
+                       "PDF에는 가로세로 비율을 바꿔 놓은 이미지인데, 파일 전체에 글자가 없는 이미지 모음이라 원본 비율로 꺼냈습니다. "
+                       "PDF에서 보이던 모습이 맞으면 바꿔 주세요."),
     "clipped": ("일부가 가려진 이미지",
                 "이미지 일부가 잘라내기 영역 밖에 있어 화면에는 일부만 보입니다(PDF 편집기나 워드에서 그림을 자른 경우 등). "
                 "보이던 모습 그대로 쓰려면 [쪽 그대로 두기]를 고르고 툴바의 \"PDF 쪽 여백 없애기\"를 켜 두세요 - 화질 손실 없이 "
@@ -93,7 +96,7 @@ def explain(reason: str) -> str:
 
 def solutions(reason: str, item=None) -> List[Solution]:
     """창에 보일 해결 방법들: 맨 앞은 항상 "쪽 그대로 두기", 그 뒤에 원인별 방법(그 쪽에 쓸 수 있는 것만)."""
-    out = [KEEP] if KEEP is not None else []
+    out = [KEEP] if KEEP is not None and reason != "auto_stretched" else []   # (자동 처리한 쪽은 자기 [쪽 그대로 두기]가 있음)
     for s in SOLUTIONS.get(reason, ()):
         try:
             if s.available is None or item is None or s.available(item):

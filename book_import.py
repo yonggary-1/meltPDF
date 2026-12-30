@@ -137,6 +137,14 @@ def estimate_image_bytes(path: str) -> int:
         return 0
 
 
+def peek_text(path: str):
+    """epub이면 이미지를 꺼내지 않고 훑은 (이미지 수, epub_text.BookText), 다른 형식이거나 훑지 못하면 None."""
+    try:
+        return book_epub.peek(path) if _sniff(path) == "epub" else None
+    except BookError:
+        return None
+
+
 def extract_images(path: str, on_progress: ProgressFn = noop_progress,
                    to_ram: bool = True) -> List[ExtractedImage]:
     """파일 안의 이미지를 꺼내서 돌려준다. 순서는 형식마다 다르다: zip/rar 같은 압축 파일은 이름 순(자연 정렬),

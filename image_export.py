@@ -23,6 +23,7 @@ from typing import Callable, List, Optional, Tuple
 
 import jpeg_orientation
 import name_codec
+import path_budget
 import pdf_core
 import pdf_images
 
@@ -113,9 +114,10 @@ def _pdf_page_base(item: pdf_core.PageItem, page_count: int) -> str:
 
 def build_plan(items: List[pdf_core.PageItem], parent_dir: str, folder_name: str) -> ExportPlan:
     """items(내보낼 순서)를 parent_dir 안의 새 폴더에 풀 계획을 만든다. 디스크에는 아무것도 만들지 않는다(PDF는 읽기만 한다)."""
-    dest = name_codec.unique_dir(parent_dir, name_codec.safe_name(folder_name or "images", fallback="images"))
+    folder = path_budget.fit_folder(parent_dir, name_codec.safe_name(folder_name or "images", fallback="images"))
+    dest = name_codec.unique_dir(parent_dir, folder)
     plan = ExportPlan(dest_dir=dest)
-    _fill_plan(plan, items, set())
+    _fill_plan(plan, items, set(), path_budget.name_room(dest))
     return plan
 
 
@@ -127,31 +129,32 @@ def build_plan_into(items: List[pdf_core.PageItem], dest_dir: str) -> ExportPlan
     except OSError:
         existing = set()
     plan = ExportPlan(dest_dir=dest_dir, into_existing=True, existing_names=set(existing))
-    _fill_plan(plan, items, set(existing))
+    _fill_plan(plan, items, set(existing), path_budget.name_room(dest_dir))
     return plan
 
 
-def _fill_plan(plan: ExportPlan, items: List[pdf_core.PageItem], taken: set) -> None:
+def _fill_plan(plan: ExportPlan, items: List[pdf_core.PageItem], taken: set, room: int) -> None:
+    """room: 파일 이름 최대 길이 - 폴더 경로와 합쳐 윈도우 경로 한도를 넘지 않게 줄인다(v0.22.0, path_budget)."""
     docs: dict = {}                    # PDF 경로 -> 열린 문서(또는 열 수 없어 None)
     seen_xrefs: set = set()            # (PDF 경로, xref) - 이미 꺼내기로 한 이미지
     bad_pdfs: set = set()
     try:
         for item in items:
             if item.kind == "image":
-                wanted = _filename_for(item)
+                wanted = path_budget.fit_name(_filename_for(item), room)
                 final = name_codec.unique_name(wanted, taken)
                 if final != wanted:
                     plan.renamed.append((item.label, final))
                 plan.entries.append(Entry(item, final, label=item.label))
                 continue
-            _plan_pdf_page(plan, item, docs, seen_xrefs, bad_pdfs, taken)
+            _plan_pdf_page(plan, item, docs, seen_xrefs, bad_pdfs, taken, room)
     finally:
         for doc in docs.values():
             if doc is not None:
                 doc.close()
 
 
-def _plan_pdf_page(plan, item, docs, seen_xrefs, bad_pdfs, taken) -> None:
+def _plan_pdf_page(plan, item, docs, seen_xrefs, bad_pdfs, taken, room) -> None:
     path = item.origin_pdf
     if path not in docs:
         try:
@@ -176,7 +179,7 @@ def _plan_pdf_page(plan, item, docs, seen_xrefs, bad_pdfs, taken) -> None:
     for k, xref in enumerate(xrefs, start=1):
         seen_xrefs.add((path, xref))
         stem = name_codec.safe_name(base + (f"_{k}" if len(xrefs) > 1 else ""), fallback="image")
-        wanted = stem + pdf_images.ext_hint(doc, xref)
+        wanted = path_budget.fit_name(stem + pdf_images.ext_hint(doc, xref), room)
         final = name_codec.unique_name(wanted, taken)
         if final != wanted:
             plan.renamed.append((wanted, final))
@@ -249,8 +252,9 @@ def write_plan(plan: ExportPlan, on_progress: Callable[[int, int], None] = lambd
                         filename = _write_new(plan.dest_dir, filename, taken, src=item.source_path)
                 entry.saved_as = filename
                 written += 1
-            except (OSError, pdf_images.PdfImageError) as e:
-                errors.append(f"{filename}: {e}")
+            except Exception as e:                    # 한 파일의 실패가 나머지를 막지 않게(v0.22.0: 어떤 오류든)
+                errors.append(f"{filename}: {e}" if isinstance(e, (OSError, pdf_images.PdfImageError))
+                              else f"{filename}: {type(e).__name__}: {e}")
             on_progress(done, total)
     finally:
         for doc in docs.values():

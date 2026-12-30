@@ -7,6 +7,7 @@ epub은 zip 안에 xhtml 쪽들이 들어 있는 책이다. 읽는 순서는 이
 - 같은 이미지를 여러 쪽에서 쓰면 처음 나온 자리에만 넣는다. 쪽에서 쓰지 않아도 표지(cover-image)로 지정된 이미지는 맨 앞에 넣는다.
 - 이미지는 재인코딩 없이 원본 바이트 그대로 꺼낸다. 이미지가 없는 글 위주 epub은 "이미지가 들어 있지 않습니다"가 된다.
 - DRM(저작권 보호)으로 암호화된 이미지/쪽이 있으면 거절한다(우회하지 않는다). 글꼴만 섞어 놓은 난독화는 DRM이 아니므로 무시한다.
+- 글자: 이미지를 찾으며 본문의 보이는 글자 수도 센다(epub_text.py, v0.22.0) - 결과(text_info)와 안내로 알린다.
 - 서지 정보: content.opf의 <metadata>(dc:title, dc:creator, dc:description ...)를 읽어 결과(meta)에 담는다.
 """
 from __future__ import annotations
@@ -23,6 +24,7 @@ from pathlib import PurePosixPath
 from typing import Dict, List, Optional, Tuple
 
 import book_meta
+import epub_text
 import name_codec
 import temp_store
 from archive_zip import MAX_ENTRY_BYTES, MAX_TOTAL_BYTES, copy_limited
@@ -40,6 +42,7 @@ class _ImageRefs(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.refs: List[str] = []
+        self.text = epub_text.TextCounter()          # 보이는 글자 수(v0.22.0)
 
     def _tag(self, tag, attrs):
         tag = tag.lower().rsplit(":", 1)[-1]
@@ -55,6 +58,13 @@ class _ImageRefs(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         self._tag(tag, attrs)
+        self.text.start(tag, attrs)
+
+    def handle_endtag(self, tag):
+        self.text.end(tag)
+
+    def handle_data(self, data):
+        self.text.data(data)
 
     def handle_startendtag(self, tag, attrs):
         self._tag(tag, attrs)
@@ -170,7 +180,19 @@ def _reading_order(z: _Zip, opf_path: str, opf) -> Tuple[List[str], List[str], L
     return docs, covers, direct_images
 
 
-def _images_in_order(z: _Zip, docs: List[str], covers: List[str], direct: List[str]) -> List[str]:
+def _toc_docs(z: _Zip, opf_path: str, opf) -> set:
+    """목차 쪽(글자가 늘 있으므로 글자 수를 세지 않음): EPUB3의 nav 문서, EPUB2 guide의 toc."""
+    out = set()
+    for el in opf.iter():
+        name = local_name(el.tag)
+        if (name == "item" and "nav" in (el.get("properties") or "").split()) or \
+                (name == "reference" and (el.get("type") or "").lower() == "toc"):
+            out.add(z.find(_resolve(opf_path, el.get("href") or "")))
+    return out
+
+
+def _images_in_order(z: _Zip, docs: List[str], covers: List[str], direct: List[str], book: epub_text.BookText,
+                     toc: set) -> List[str]:
     order: List[str] = []
     seen = set()
 
@@ -188,6 +210,7 @@ def _images_in_order(z: _Zip, docs: List[str], covers: List[str], direct: List[s
         try:
             data = z.read(doc, MAX_DOC_BYTES)
         except BookError:
+            book.failed += 1
             continue
         text = data.decode("utf-16", "replace") if data[:2] in (b"\xff\xfe", b"\xfe\xff") else data.decode("utf-8", "replace")
         try:
@@ -195,6 +218,8 @@ def _images_in_order(z: _Zip, docs: List[str], covers: List[str], direct: List[s
             scan.close()
         except Exception:
             pass
+        if doc not in toc:
+            book.add(scan.text.chars)
         for ref in scan.refs:
             add(_resolve(doc, ref))
     for d in direct:
@@ -277,17 +302,38 @@ def estimate_bytes(path: str) -> int:
             return 0
 
 
+def peek(path: str) -> Optional[Tuple[int, epub_text.BookText]]:
+    """이미지를 꺼내지 않고 본문만 훑은 (이미지 수, 글자 현황). 훑지 못하면 None(이유는 extract_epub이 알린다)."""
+    try:
+        with _open_zip(path) as zf:
+            z = _Zip(zf)
+            opf_path, opf = _package(z)
+            docs, covers, direct = _reading_order(z, opf_path, opf)
+            book = epub_text.BookText()
+            order = _images_in_order(z, docs, covers, direct, book, _toc_docs(z, opf_path, opf))
+            _check_drm(z, order, docs)
+            return len(order), book
+    except Exception:
+        return None
+
+
 def extract_epub(path: str, on_progress: ProgressFn = noop_progress, to_ram: bool = False) -> List[ExtractedImage]:
     zf = _open_zip(path)
     with zf:
         z = _Zip(zf)
         opf_path, opf = _package(z)
         docs, covers, direct = _reading_order(z, opf_path, opf)
-        order = _images_in_order(z, docs, covers, direct)
+        book = epub_text.BookText()
+        order = _images_in_order(z, docs, covers, direct, book, _toc_docs(z, opf_path, opf))
+        if not docs and direct:
+            book.docs = len(direct)                  # 본문이 이미지 파일뿐인 책
         _check_drm(z, order, docs)
         if sum(z.by_name[n].file_size for n in order) > MAX_TOTAL_BYTES:
             raise BookError("이미지 전체 크기가 너무 큽니다(16GB 초과).")
         results = ExtractResult(meta=_read_meta(opf, os.path.basename(path)))
+        results.text_info = book.summary()
+        if not order and book.chars:                 # (이미지가 있는 책은 불러오기 전에 묻는다 - epub_ask.py)
+            results.notes.append(f"글자만 있는 책입니다({book.summary()}). meltPDF는 이미지만 가져옵니다.")
         total = len(order)
         for done, name in enumerate(order, start=1):
             info = z.by_name[name]

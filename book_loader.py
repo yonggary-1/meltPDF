@@ -16,6 +16,7 @@ from typing import List, Tuple
 import activity_log
 import book_import
 import disk_ask
+import epub_ask
 import pdf_core
 import storage_policy
 import damaged_image
@@ -53,6 +54,9 @@ class BookLoader:
     def _enqueue(self, path: str, before=None):
         name = Path(path).name
         estimate = book_import.estimate_image_bytes(path)
+        if not epub_ask.confirm(path, estimate):            # 글자가 있는 epub: 꺼내기 전에 알리고 묻는다(v0.22.0)
+            self.status.set(f"{name}: 불러오지 않았습니다.")
+            return
         # 메모리에 둘지 디스크에 둘지: 기본은 메모리, 너무 크면 사용자에게 묻는다(설정에서 바꿀 수 있음)
         choice = storage_policy.choose(estimate, self.model.ram_bytes() + self._pending_ram,
                                        self.settings, self._ask_use_disk)
@@ -77,6 +81,7 @@ class BookLoader:
         items: List[pdf_core.PageItem] = []
         meta = None
         cancelled = False
+        text_info = ""                             # 본문 글자 현황(epub만)
         errors: List[str] = []
         notes: List[str] = []
         unreadable: List[str] = []                 # 전혀 못 읽어 X 표시로 넣은 이미지("이름: 이유")
@@ -89,6 +94,9 @@ class BookLoader:
 
             extracted = book_import.extract_images(path, progress, to_ram)
             meta = getattr(extracted, "meta", None)             # 서지 정보(문서 형식만, 압축 파일은 None)
+            text_info = getattr(extracted, "text_info", "")
+            if text_info:
+                activity_log.log(f"{name}: {text_info}")
             if not extracted:
                 errors.append(f"{name}: 이미지가 들어 있지 않습니다.")
             notes.extend(getattr(extracted, "notes", ()))      # 참고 안내(예: 끝이 잘린 zip을 복구해 읽음)
@@ -127,6 +135,7 @@ class BookLoader:
                                        and not getattr(it, "repaired", False)], name, notes,
                        meta if items else None)           # 이미지를 하나도 넣지 못한 파일의 서지 정보는 쓰지 않는다
         r.cancelled = cancelled
+        r.text_info = text_info
         r.unreadable = unreadable
         r.repaired = repaired
         return r
@@ -170,5 +179,7 @@ class BookLoader:
         self.status.refresh()
         if result.cancelled:
             self.status.set(f"불러오기를 중단했습니다. ({len(result.items)}장 불러옴)")
+        elif getattr(result, "text_info", ""):
+            self.status.set(f"{result.source}: 이미지 {len(result.items)}장, {result.text_info}")
         load_report.show(result)
 

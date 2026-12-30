@@ -46,6 +46,7 @@ class ExtractResult(list):
         self.warnings = list(warnings or [])
         self.notes = list(notes or [])
         self.meta = meta
+        self.text_info = ""          # 본문 글자 현황 한 줄(epub만, v0.22.0) - 상태 줄에 보여 준다
 
 
 def is_image_name(name: str) -> bool:

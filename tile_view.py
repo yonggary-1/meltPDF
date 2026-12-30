@@ -151,10 +151,17 @@ class TileView:
         x, y, w, _h = self.tile_rect(idx)
         return (x + w - BADGE_R - 5, y + BADGE_R + 5)
 
+    @staticmethod
+    def _badge_text(item) -> str:
+        """타일 오른쪽 위 동그라미의 글자: 쪽 그대로 넣은 PDF 쪽은 ?(정해 두면 ✓), 자동으로 원본 비율로 꺼낸 쪽은 ↔(v0.22.0), 나머지는 없음."""
+        if item.kind == "pdf_page":
+            return "✓" if getattr(item, "pdf_kept", False) else "?"
+        return "↔" if getattr(item, "pdf_auto", None) is not None else ""
+
     def badge_at(self, cx: float, cy: float) -> Optional[str]:
         """캔버스 좌표가 어떤 타일의 [?] 위면 그 타일 id(누르기 쉽게 동그라미보다 조금 넓게 본다)."""
         iid = self.tile_at(cx, cy)
-        if iid is None or self.model.items[iid].kind != "pdf_page":
+        if iid is None or not self._badge_text(self.model.items[iid]):
             return None
         bx, by = self.badge_center(self.model.order.index(iid) if iid not in self.tile_items else self.tile_items[iid]["idx"])
         return iid if (cx - bx) ** 2 + (cy - by) ** 2 <= (BADGE_R + 3) ** 2 else None
@@ -313,11 +320,12 @@ class TileView:
                  "rect": c.create_rectangle(x, y, x + w, y + h, fill=bg, outline=outline,
                                             width=DAMAGED_OUTLINE_W if (damaged or as_page) else 1, tags=tag)}
         items["img"] = c.create_image(*self.img_pos(idx), image=photo, tags=tag) if photo is not None else None
-        if as_page:
+        badge = self._badge_text(item)
+        if badge:
             bx, by = self.badge_center(idx)
             items["badge"] = c.create_oval(bx - BADGE_R, by - BADGE_R, bx + BADGE_R, by + BADGE_R, fill="white",
                                            outline=PDF_PAGE_OUTLINE, width=2, tags=tag)
-            items["badge_q"] = c.create_text(bx, by, text="✓" if getattr(item, "pdf_kept", False) else "?",
+            items["badge_q"] = c.create_text(bx, by, text=badge,
                                              fill=PDF_PAGE_OUTLINE, font=("", 9, "bold"), tags=tag)
         if self.view_mode_var.get() == "grid":
             items["text"] = c.create_text(
@@ -326,7 +334,9 @@ class TileView:
                 font=("", 9), width=w - 8, tags=tag,
             )
         else:
-            kind_label = ("이미지" if item.kind == "image"
+            auto = getattr(item, "pdf_auto", None)
+            kind_label = ("이미지" + (" - 비율이 바뀐 쪽: " + ("원본" if item.shape is None else "PDF에서 보이던") + " 비율로" if auto else "")
+                          if item.kind == "image"
                           else f"PDF({Path(item.origin_pdf).name} p{item.origin_page_no})"
                           + (f" - 쪽 그대로: {page_reasons.title(item.pdf_reason)}" if hasattr(item, "pdf_reason") else ""))
             tx = x + THUMB_MAX + 24

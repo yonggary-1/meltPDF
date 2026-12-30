@@ -77,6 +77,8 @@ def _make_item(app, item, data: bytes, ext: str, rotate: int, suffix: str = "", 
         new = pdf_core.load_fixed_image_item(label, rotate, data=data, shape=shape, mirror=mirror)
     new.label = label
     new.pdf_page_count = page_count
+    if getattr(item, "pdf_auto", None) is not None:     # 자동으로 꺼낸 쪽은 다시 골라도 또 바꿀 수 있게(page_fix_auto)
+        new.pdf_auto = item.pdf_auto
     return new
 
 
@@ -326,6 +328,8 @@ def register() -> None:
         ]
     import page_fix_multi                          # 이미지가 여러 장인 쪽(따로 꺼내기 / 이어 붙이기)
     page_fix_multi.register()
+    import page_fix_auto                           # 자동으로 원본 비율로 꺼낸 쪽 다시 고르기
+    page_fix_auto.register()
     page_reasons.SOLUTIONS["image_format"] = [
         Solution("RGB로 변환해 꺼내기", "특수한 색을 화면용 RGB로 바꾼 PNG로 꺼냅니다(색이 조금 달라질 수 있음).",
                  _to_rgb, _preview_original),

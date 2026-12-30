@@ -5,6 +5,7 @@ PDF 불러오기 - 쪽마다 "이미지 한 장을 놓은 쪽"이면 그 이미�
 - 꺼낸 이미지는 책/압축 파일과 같은 규칙으로 메모리 또는 디스크 임시 폴더에 둔다(storage_policy - 한도를 넘으면 묻는다).
 - 읽은 만큼 몇십 쪽씩 목록에 먼저 넣고(incremental_add), [중단]을 누르면 그때까지 읽은 쪽만 넣는다.
 - 꺼낸 이미지를 이미지로 읽지 못하면(이미지 라이브러리가 모르는 형식 등) 그 쪽은 쪽 그대로 넣는다.
+- 파일 전체에 보이는 글자가 없으면 비율이 바뀐 쪽은 묻지 않고 원본 비율로 꺼낸다(v0.22.0, pdf_auto_ratio.py).
 - 끝나면 상태 줄과 작업 기록에 "이미지로 꺼낸 쪽 N, 쪽 그대로 M"을 남긴다.
 """
 from __future__ import annotations
@@ -20,6 +21,7 @@ import disk_ask
 import incremental_add
 import load_report
 import parallel_load
+import pdf_auto_ratio
 import pdf_core
 import pdf_meta
 import pdf_page_image
@@ -66,7 +68,7 @@ class PdfLoader:
         items: List[pdf_core.PageItem] = []
         meta = pdf_meta.read_pdf_meta(path, name)
         doc = fitz.open(path)
-        as_image = 0
+        as_image = auto = 0
         cancelled = False
         try:
             extract_ok = pdf_page_image.can_extract(doc)
@@ -74,9 +76,11 @@ class PdfLoader:
                                           before_first=lambda m=meta: self.model.offer_meta(m), before=before)
             total = doc.page_count
 
+            ratio = pdf_auto_ratio.AutoRatio(doc)
+
             def pages():                          # (이 일꾼 스레드에서) 쪽마다 판정하고, 이미지 한 장뿐이면 그 바이트를 꺼낸다
                 for i in range(total):
-                    yield i, (pdf_page_image.classify(doc, doc[i]) if extract_ok
+                    yield i, (ratio.resolve(doc[i], pdf_page_image.classify(doc, doc[i])) if extract_ok
                               else pdf_page_image.Result(reason="locked"))
 
             n = 0
@@ -93,6 +97,9 @@ class PdfLoader:
                         item.pdf_reason_detail = got.detail if got.data is None else "꺼낸 이미지를 이미지로 읽지 못했습니다."
                     else:
                         as_image += 1
+                        if got.auto:
+                            auto += 1
+                            item.pdf_auto = pdf_auto_ratio.AutoInfo(path, i + 1, got.auto)
                     items.append(item)
                     feed.progress_text = f"{name} 읽는 중... {n}/{total}"
                     feed.push(item)
@@ -104,10 +111,12 @@ class PdfLoader:
         finally:
             doc.close()
         activity_log.log(f"PDF {name}: {len(items)}쪽 - 이미지로 꺼냄 {as_image}, 쪽 그대로 {len(items) - as_image}"
+                         + (f", 비율이 바뀐 쪽을 원본 비율로 {auto}" if auto else "")
                          + (", 중단됨" if cancelled else ""))
         r = LoadResult(items, [], [], name, [], meta if items else None)
         r.cancelled = cancelled
         r.as_image = as_image
+        r.auto_ratio = auto
         return r
 
     @staticmethod
@@ -145,5 +154,7 @@ class PdfLoader:
             self.status.set(f"불러오기를 중단했습니다. ({len(result.items)}쪽 불러옴)")
         elif result.items:
             n, k = len(result.items), getattr(result, "as_image", 0)
-            self.status.set(f"{result.source}: {n}쪽 중 {k}쪽은 이미지로 꺼냈고, {n - k}쪽은 쪽 그대로 넣었습니다.")
+            auto = getattr(result, "auto_ratio", 0)
+            self.status.set(f"{result.source}: {n}쪽 중 {k}쪽은 이미지로 꺼냈고, {n - k}쪽은 쪽 그대로 넣었습니다."
+                            + (f" (비율이 바뀐 {auto}쪽은 원본 비율로 - [↔])" if auto else ""))
         load_report.show(result)

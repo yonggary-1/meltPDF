@@ -3,6 +3,7 @@
 적용한다(v0.21.1, 사용자 요청: 159쪽이 모두 "비율을 바꿔 놓은 이미지"인 PDF를 일일이 [?]로 처리할 수 없음).
 
 - 창에는 원인마다 한 줄: "원인 이름 (N쪽)", 해결 방법 고르기(맨 앞은 [쪽 그대로 두기]), [적용].
+- 자동으로 원본 비율로 꺼낸 쪽([↔], v0.22.0)도 한 줄로 보여 주어 한꺼번에 다른 비율로 바꿀 수 있다.
 - [쪽 그대로 두기]로 정해 둔 쪽([✓])은 세지 않는다. 적용한 뒤 다른 원인이 남은 쪽은 그 원인 줄로 옮겨 다시 보인다.
 - 처리 중에는 [?] 창을 다시 열거나 알림 창을 띄우지 않고(page_fixes.warn), 끝난 뒤 못 한 것을 한 번에 알린다.
 - 그 쪽에 쓸 수 없는 방법(예: 조각이 아닌 쪽의 [이어 붙여 한 장으로])은 건너뛰고 그 수를 알린다.
@@ -13,6 +14,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 import activity_log
+import page_fix_auto
 import page_reasons
 from config import APP_TITLE
 
@@ -40,6 +42,8 @@ class PageFixBatch:
             it = self.model.items[iid]
             if it.kind == "pdf_page" and not getattr(it, "pdf_kept", False):
                 groups.setdefault(getattr(it, "pdf_reason", ""), []).append(it)
+            elif it.kind == "image" and page_fix_auto.info(it) is not None:   # 자동으로 원본 비율로 꺼낸 쪽: 한꺼번에 되돌릴 수 있게
+                groups.setdefault(page_fix_auto.REASON, []).append(it)
         return groups
 
     def _update_button(self):
@@ -70,7 +74,7 @@ class PageFixBatch:
         for w in self.body.winfo_children():
             w.destroy()
         groups = self._groups()
-        ttk.Label(self.body, text="파란 테두리 쪽을 원인별로 한꺼번에 처리합니다. 원인마다 방법을 고르고 [적용]을 누르세요.\n"
+        ttk.Label(self.body, text="파란 테두리 쪽과 자동으로 꺼낸 쪽([↔])을 한꺼번에 처리합니다. 줄마다 방법을 고르고 [적용]을 누르세요.\n"
                                   "[쪽 그대로 두기]로 정해 둔 쪽([✓])은 세지 않습니다.",
                   justify="left").grid(row=0, column=0, columnspan=3, sticky="w")
         if not groups:

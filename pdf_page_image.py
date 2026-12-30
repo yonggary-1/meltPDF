@@ -60,6 +60,7 @@ class Result:
     raw_data: Optional[bytes] = None   # 파일 안의 원본 그대로(돌리거나 뒤집기 전) - [원본 그대로/원본 방향대로 꺼내기]
     raw_ext: str = ""
     shape: Optional[tuple] = None # 화면(PDF)에서 보이던 이미지 칸의 (폭, 높이) pt - 쪽 회전 반영
+    auto: str = ""                # 비율이 바뀐 쪽을 자동으로 원본 비율로 꺼냈을 때의 자세한 내용(pdf_auto_ratio.py, v0.22.0)
 
 
 class _Page(Exception):
